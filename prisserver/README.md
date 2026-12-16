@@ -34,3 +34,13 @@ Det er ikke afprøvet, om Tjek tillader kald direkte fra en browser (CORS). En l
 2. Sæt `PRICE_API` i `app-integration.js` og byg det ind i appen.
 3. Regn om fra pakkestørrelse til den mængde opskriften skal bruge (data findes allerede i svaret).
 4. Evt. tilføj Salling-API'et til normalpriser fra Bilka.
+
+## Deling mellem telefoner (husstand)
+
+Samme worker gemmer en delt madplan i en D1-database:
+
+1. Cloudflare-dashboard → Storage & Databases → D1 → Create database, navn `madplan-hus`.
+2. Workers & Pages → `madplan-priser` → Settings → Bindings → Add → D1 database, variabelnavn `DB`, vælg `madplan-hus`.
+3. Edit code → indsæt `worker.js` → Deploy. Tabellerne oprettes automatisk ved første kald.
+
+Endpoints: `POST /hh` (ny delekode), `POST /hh/<kode>/sync` (send/hent rækker; nyeste ændring vinder pr. række).

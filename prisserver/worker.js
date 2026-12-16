@@ -108,15 +108,80 @@ export async function lookup(items, opts) {
 
 const CORS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'POST, OPTIONS',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
   'access-control-allow-headers': 'content-type',
 };
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', ...CORS } });
+
+/* ---------- Husstand: deling af madplan mellem telefoner ----------
+ * Kræver en D1-database bundet som DB (Settings > Bindings > D1 database, navn DB).
+ * Tabellerne oprettes automatisk.
+ *
+ * POST /hh                 -> { code }            opretter en ny husstand
+ * POST /hh/<code>/sync     body { rows: [{ g, ts, v }] }
+ *                          -> { rows: [{ g, ts, v }], now }   alle rækker efter fletning
+ * Hver række (g) er en del af appens data: "plan" (hele madplanen), "c:<vare>" (afkrydset
+ * i indkøbslisten), "f:<ret>" (favorit). Den nyeste ts vinder pr. række.
+ */
+const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // uden 0/O/1/I
+export function newCode() {
+  const b = new Uint8Array(8); crypto.getRandomValues(b);
+  return Array.from(b, x => CODE_ABC[x % CODE_ABC.length]).join('');
+}
+export const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const G_RE = /^(plan|[cf]:[\p{L}0-9_-]{1,60})$/u;
+
+let schemaReady = false;
+async function schema(db) {
+  if (schemaReady) return;
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS hh (code TEXT PRIMARY KEY, created INTEGER NOT NULL)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS hrow (code TEXT NOT NULL, g TEXT NOT NULL, ts INTEGER NOT NULL, v TEXT NOT NULL, PRIMARY KEY (code, g))'),
+  ]);
+  schemaReady = true;
+}
+
+export async function household(req, env, path) {
+  const db = env.DB;
+  if (!db) return json({ error: 'deling er ikke sat op (mangler DB)' }, 503);
+  await schema(db);
+  if (path === '/hh' && req.method === 'POST') {
+    for (let i = 0; i < 5; i++) {
+      const code = newCode();
+      const r = await db.prepare('INSERT OR IGNORE INTO hh (code, created) VALUES (?, ?)').bind(code, Date.now()).run();
+      if (r.meta && r.meta.changes) return json({ code });
+    }
+    return json({ error: 'prøv igen' }, 500);
+  }
+  const m = path.match(/^\/hh\/([A-Za-z0-9-]+)\/sync$/);
+  if (!m || req.method !== 'POST') return json({ error: 'ukendt' }, 404);
+  const code = normCode(m[1]);
+  if (code.length !== 8) return json({ error: 'ugyldig kode' }, 404);
+  const ok = await db.prepare('SELECT 1 FROM hh WHERE code = ?').bind(code).first();
+  if (!ok) return json({ error: 'koden findes ikke' }, 404);
+  let body;
+  try { body = await req.json(); } catch { return json({ error: 'bad json' }, 400); }
+  const now = Date.now();
+  const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 800).filter(r =>
+    r && G_RE.test(r.g) && Number.isFinite(r.ts) && r.ts > 0 && typeof r.v === 'string' &&
+    r.v.length <= (r.g === 'plan' ? 200000 : 10));
+  if (rows.length) {
+    const st = db.prepare('INSERT INTO hrow (code, g, ts, v) VALUES (?, ?, ?, ?) ON CONFLICT (code, g) DO UPDATE SET ts = excluded.ts, v = excluded.v WHERE excluded.ts > hrow.ts');
+    // ts må højst ligge et døgn ude i fremtiden, så et forkert ur ikke låser en række
+    await db.batch(rows.map(r => st.bind(code, r.g, Math.min(Math.round(r.ts), now + 864e5), r.v)));
+  }
+  const all = await db.prepare('SELECT g, ts, v FROM hrow WHERE code = ?').bind(code).all();
+  return json({ rows: all.results || [], now });
+}
 
 export default {
   async fetch(req, env, ctx) {
     if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
     const url = new URL(req.url);
+    if (url.pathname === '/hh' || url.pathname.startsWith('/hh/')) {
+      try { return await household(req, env, url.pathname); }
+      catch (e) { return json({ error: 'serverfejl', detail: String(e && e.message || e) }, 500); }
+    }
     if (url.pathname !== '/prices' || req.method !== 'POST') return json({ error: 'POST /prices' }, 404);
     let body;
     try { body = await req.json(); } catch { return json({ error: 'bad json' }, 400); }
