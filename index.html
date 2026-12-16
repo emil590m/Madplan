@@ -357,10 +357,23 @@ const SVG={favlist:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const STORES=[['lidl','Lidl','#0050aa',.92],['netto','Netto','#f5c400',.94],['rema','Rema 1000','#0b2a6b',.94],['coop365','Coop 365','#ef3340',.95],['bilka','Bilka','#00a0e1',.97],['fotex','Føtex','#003a70',1.04],['kvickly','Kvickly','#d6001c',1.08],['meny','Meny','#2b2b2b',1.12]];
 
 const K='madplan-v1';
-const d0=new Date();
-let S={days:5,ppl:2,meals:{morgen:false,frokost:false,aften:true},plan:[],checked:{},tab:'plan',filter:'alle',q:'',fav:{}};
-try{const s=JSON.parse(localStorage.getItem(K));if(s&&s.plan)S=Object.assign(S,s)}catch(e){}
-const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+const now0=new Date(),T0=new Date(now0.getFullYear(),now0.getMonth(),now0.getDate());
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const tomorrowISO=()=>{const n=new Date();return iso(new Date(n.getFullYear(),n.getMonth(),n.getDate()+1))};
+let S={days:5,ppl:2,meals:{morgen:false,frokost:false,aften:true},plan:[],checked:{},tab:'plan',filter:'alle',q:'',fav:{},start:tomorrowISO(),ts:0};
+/* Gemning: localStorage + IndexedDB som reserve, så favoritter og madplan overlever genstart */
+const IDB={db:null,open(){return new Promise(r=>{try{const q=indexedDB.open('madplan',1);q.onupgradeneeded=()=>q.result.createObjectStore('kv');q.onsuccess=()=>{IDB.db=q.result;r(IDB.db)};q.onerror=()=>r(null)}catch(e){r(null)}})},
+get(){return IDB.open().then(db=>db?new Promise(r=>{try{const q=db.transaction('kv').objectStore('kv').get(K);q.onsuccess=()=>r(q.result||null);q.onerror=()=>r(null)}catch(e){r(null)}}):null)},
+put(v){try{if(IDB.db)IDB.db.transaction('kv','readwrite').objectStore('kv').put(v,K)}catch(e){}}};
+function loadState(s){if(!s||typeof s!=='object'||!Array.isArray(s.plan))return false;S=Object.assign(S,s);S.fav=S.fav||{};S.checked=S.checked||{};if(!/^\d{4}-\d\d-\d\d$/.test(S.start||''))S.start=tomorrowISO();return true}
+try{loadState(JSON.parse(localStorage.getItem(K)))}catch(e){}
+const LS_TS=S.ts||0;
+const save=()=>{S.ts=Date.now();const j=JSON.stringify(S);try{localStorage.setItem(K,j)}catch(e){}IDB.put(j)};
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{})}catch(e){}
+addEventListener('pagehide',()=>save());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')save()});
+const startD=()=>{const[y,m,d]=(S.start||tomorrowISO()).split('-').map(Number);return new Date(y,m-1,d)};
+const dayDate=i=>{const s=startD();return new Date(s.getFullYear(),s.getMonth(),s.getDate()+i)};
+const rel=d=>Math.round((d-T0)/864e5);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=n=>Math.round(n).toLocaleString('da-DK');
 const kr=n=>n.toLocaleString('da-DK',{minimumFractionDigits:0,maximumFractionDigits:0})+' kr';
@@ -394,7 +407,7 @@ const PHS=window.PH||new Set(),PHC=window.PHC||{};
 const phImg=r=>PHS.has(r.id)?`<img src="photos/${(window.PHM&&PHM[r.id])||r.id}.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()">`:'';
 const tile=(r,c='')=>`<span class="tile t-${r.ic} ${c}"><svg viewBox="0 0 24 24">${ICON[r.ic]}</svg>${phImg(r)}</span>`;
 const art=r=>`<svg class="glyph" viewBox="0 0 24 24">${ICON[r.ic]}</svg>${phImg(r)}`;
-function dayName(i){const d=new Date(d0.getFullYear(),d0.getMonth(),d0.getDate()+i);const w=['søndag','mandag','tirsdag','onsdag','torsdag','fredag','lørdag'][d.getDay()];const ds=d.getDate()+'. '+['jan','feb','mar','apr','maj','jun','jul','aug','sep','okt','nov','dec'][d.getMonth()];return[i===0?'I dag':i===1?'I morgen':w[0].toUpperCase()+w.slice(1),(i<2?w+' ':'')+ds]}
+function dayName(i){const d=dayDate(i),o=rel(d);const w=['søndag','mandag','tirsdag','onsdag','torsdag','fredag','lørdag'][d.getDay()];const ds=d.getDate()+'. '+['jan','feb','mar','apr','maj','jun','jul','aug','sep','okt','nov','dec'][d.getMonth()];return[o===0?'I dag':o===1?'I morgen':o===-1?'I går':w[0].toUpperCase()+w.slice(1),(o>=-1&&o<=1?w+' ':'')+ds]}
 function used(skip){const u=new Set();S.plan.forEach(d=>Object.values(d.m).forEach(id=>{if(id!==skip)u.add(id)}));return u}
 function pick(mt,P,ex){const c=R.filter(r=>r.m===mt).map(r=>({r,v:viol(r,P)}));const mv=Math.min(...c.map(x=>x.v));let f=c.filter(x=>x.v<=mv+1e-9).map(x=>x.r);const fresh=f.filter(r=>!ex.has(r.id));let pool=fresh.length?fresh:f;if(P.cheap)pool=pool.sort((a,b)=>NUT[a.id].pr-NUT[b.id].pr).slice(0,2);return pool[Math.random()*pool.length|0].id}
 function ensure(){S.plan=S.plan.slice(0,S.days);while(S.plan.length<S.days)S.plan.push({txt:'',m:{}});
@@ -413,8 +426,8 @@ const wish=S.meals.aften?`<label class="wishf">${SVG.spark}<input class="wish" d
 return`<article class="pg${i===(S.dayIdx||0)?'':' off'}" data-pg="${i}"><div class="pgh"><h2>${a}</h2><span>${b}</span></div>${hero}${side}${wish}<div class="card dtot">${ringSVG(n)}<div class="nums"><span><b>${nf(n.k)}</b> kcal</span><span><i class="dot" style="background:var(--p)"></i><b>${nf(n.p)} g</b> protein</span><span><i class="dot" style="background:var(--c)"></i><b>${nf(n.c)} g</b> kulhydrat</span><span><i class="dot" style="background:var(--f)"></i><b>${nf(n.f)} g</b> fedt</span></div></div></article>`}
 function vPlan(){const tot={k:0,p:0,c:0,f:0,pr:0};S.plan.forEach(d=>{const n=dayNut(d);for(const k in tot)tot[k]+=n[k]});const nd=S.plan.length||1;
 S.dayIdx=Math.min(S.dayIdx||0,S.plan.length-1);const L=shop();
-const strip=S.plan.map((d,i)=>{const dt=new Date(d0.getFullYear(),d0.getMonth(),d0.getDate()+i);return`<button class="dp${i===S.dayIdx?' on':''}${i===0?' today':''}" data-a="day" data-i="${i}" aria-label="${dayName(i).join(' ')}"><span>${['søn','man','tir','ons','tor','fre','lør'][dt.getDay()]}</span><b>${dt.getDate()}</b></button>`}).join('');
-return`<header class="hd rise" style="--i:0"><p class="eyebrow">Uge ${isoWeek(d0)} · ${S.days} ${S.days===1?'dag':'dage'} · ${S.ppl} ${S.ppl===1?'person':'personer'}</p><div class="hrow"><h1>Din uge</h1><div class="hact">${HIST.length?'<button class="undo" data-a="undo">↶ Fortryd</button>':''}<button class="round" data-a="settings" aria-label="Tilpas planen">${SVG.sliders}</button></div></div></header>
+const strip=S.plan.map((d,i)=>{const dt=dayDate(i);return`<button class="dp${i===S.dayIdx?' on':''}${rel(dt)===0?' today':''}" data-a="day" data-i="${i}" aria-label="${dayName(i).join(' ')}"><span>${['søn','man','tir','ons','tor','fre','lør'][dt.getDay()]}</span><b>${dt.getDate()}</b></button>`}).join('');
+return`<header class="hd rise" style="--i:0"><p class="eyebrow">Uge ${isoWeek(dayDate(0))} · ${S.days} ${S.days===1?'dag':'dage'} · ${S.ppl} ${S.ppl===1?'person':'personer'}</p><div class="hrow"><h1>Din uge</h1><div class="hact">${HIST.length?'<button class="undo" data-a="undo">↶ Fortryd</button>':''}<button class="round" data-a="settings" aria-label="Tilpas planen">${SVG.sliders}</button></div></div></header>
 <section class="rise" style="--i:1"><div class="week"><div class="wk"><i style="background:var(--ink)"></i><b data-count="${Math.round(tot.k/nd)}">${nf(tot.k/nd)}</b><span>kcal</span></div><div class="wk"><i style="background:var(--p)"></i><b data-count="${Math.round(tot.p/nd)}" data-suf=" g">${nf(tot.p/nd)} g</b><span>protein</span></div><div class="wk"><i style="background:var(--c)"></i><b data-count="${Math.round(tot.c/nd)}" data-suf=" g">${nf(tot.c/nd)} g</b><span>kulhydrat</span></div><div class="wk"><i style="background:var(--f)"></i><b data-count="${Math.round(tot.f/nd)}" data-suf=" g">${nf(tot.f/nd)} g</b><span>fedt</span></div></div><p class="wknote">Gennemsnit pr. person pr. dag · anslået</p></section>
 <nav class="strip rise" style="--i:2" id="strip" aria-label="Vælg dag">${strip}</nav>
 <div class="car rise" style="--i:3" id="car">${S.plan.map(dayPage).join('')}</div>
@@ -461,7 +474,7 @@ ${CATS.filter(c=>L.some(x=>x.cat===c)).map((c,ci)=>`<div class="cat rise" style=
 
 /* Prismodel: butikkens niveau × en fast variation pr. vare, plus ugens tilbud. DEMO, ikke live data. */
 function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0)/4294967295}
-function week(){const d=new Date(d0.getFullYear(),d0.getMonth(),d0.getDate());const j=new Date(d.getFullYear(),0,1);return d.getFullYear()+'-'+Math.ceil(((d-j)/864e5+j.getDay()+1)/7)}
+function week(){const d=new Date(T0);const j=new Date(d.getFullYear(),0,1);return d.getFullYear()+'-'+Math.ceil(((d-j)/864e5+j.getDay()+1)/7)}
 /* Live tilbud fra prisserveren (Tjek). Faldbak: anslået normalpris pr. kæde. */
 const PRICE_API='https://madplan-priser.haldborg-emil.workers.dev/prices',DEF_POS={lat:55.68,lng:12.57};
 S.liveState=S.live?'ok':'';
@@ -512,7 +525,7 @@ if(S.tab==='plan')initCar();
 if(S.tab==='butikker')setTimeout(()=>fetchLive(),0);
 if(sheetMode==='settings'&&document.getElementById('sheet').classList.contains('on')){const y=document.getElementById('sheet').scrollTop;document.getElementById('sheetIn').innerHTML=settingsHTML();document.getElementById('sheet').scrollTop=y}}
 function moveInd(){const ind=document.querySelector('.tabs .ind'),on=document.querySelector('.tabs button.on');if(!ind||!on)return;ind.style.width=on.offsetWidth+'px';ind.style.transform=`translateX(${on.offsetLeft}px)`}
-function goTab(v){if(v===S.tab){scrollTo({top:0,behavior:RM?'auto':'smooth'});return}const dir=TABS.indexOf(v)>=TABS.indexOf(S.tab)?1:-1;document.documentElement.style.setProperty('--dir',dir);closeR();S.tab=v;history.replaceState(null,'','#'+v);
+function goTab(v){if(v===S.tab){scrollTo({top:0,behavior:RM?'auto':'smooth'});return}const dir=TABS.indexOf(v)>=TABS.indexOf(S.tab)?1:-1;document.documentElement.style.setProperty('--dir',dir);closeR();hideUndo();S.tab=v;history.replaceState(null,'','#'+v);
 const go=()=>{render(true);scrollTo(0,0)};
 if(document.startViewTransition&&!RM){try{document.startViewTransition(go);return}catch(e){}}go();if(!RM){app.classList.remove('enter');void app.offsetWidth;app.classList.add('enter')}}
 function countUp(){if(RM)return;app.querySelectorAll('[data-count]').forEach(el=>{const to=+el.dataset.count,suf=el.dataset.suf||'';const t0=performance.now();const f=t=>{const k=Math.min(1,(t-t0)/800),e=1-Math.pow(1-k,3);el.textContent=nf(to*e)+suf;if(k<1)requestAnimationFrame(f)};requestAnimationFrame(f)})}
@@ -541,8 +554,8 @@ openSheet()}
 
 /* Fortryd */
 let HIST=[];
-function snap(label){HIST.push({plan:JSON.parse(JSON.stringify(S.plan)),days:S.days,meals:{...S.meals},gen:S.gen||'',label});if(HIST.length>20)HIST.shift();showUndo(label)}
-function undo(){const h=HIST.pop();if(!h)return;S.plan=h.plan;S.days=h.days;S.meals=h.meals;S.gen=h.gen;hideUndo();render();toast('Fortrudt: '+h.label.toLowerCase())}
+function snap(label){HIST.push({plan:JSON.parse(JSON.stringify(S.plan)),days:S.days,meals:{...S.meals},gen:S.gen||'',start:S.start,label});if(HIST.length>20)HIST.shift();showUndo(label)}
+function undo(){const h=HIST.pop();if(!h)return;S.plan=h.plan;S.days=h.days;S.meals=h.meals;S.gen=h.gen;if(h.start)S.start=h.start;hideUndo();render();toast('Fortrudt: '+h.label.toLowerCase())}
 let ut;function showUndo(label){const u=document.getElementById('ubar');u.querySelector('span').textContent=label;u.classList.add('on');clearTimeout(ut);ut=setTimeout(hideUndo,7000)}
 function hideUndo(){document.getElementById('ubar').classList.remove('on')}
 /* Køkkenguide */
@@ -564,7 +577,9 @@ function startTimer(sec,label){try{actx=actx||new (window.AudioContext||window.w
 function drawTimers(){const el=document.getElementById('timers');const now=Date.now();
 for(const t of TIM)if(!t.done&&t.end<=now){t.done=true;beep();toast('Tiden er gået: '+t.label)}
 if(!TIM.length){el.innerHTML='';clearInterval(tick);tick=null;return}
-el.innerHTML=TIM.map(t=>{const left=Math.max(0,Math.ceil((t.end-now)/1000));const mm=Math.floor(left/60),ss=String(left%60).padStart(2,'0');return`<div class="tm${t.done?' done':''}"><span>${esc(t.label)}</span><b>${t.done?'Færdig':mm+':'+ss}</b><button class="icb" data-a="tstop" data-id="${t.id}" aria-label="Stop timer">${SVG.close}</button></div>`}).join('')}
+const ids=new Set(TIM.map(t=>String(t.id)));el.querySelectorAll('.tm').forEach(x=>{if(!ids.has(x.dataset.tid))x.remove()});
+for(const t of TIM){let row=el.querySelector(`.tm[data-tid="${t.id}"]`);if(!row){row=document.createElement('div');row.className='tm';row.dataset.tid=String(t.id);row.innerHTML=`<span>${esc(t.label)}</span><b></b><button class="icb" data-a="tstop" data-id="${t.id}" aria-label="Stop timer">${SVG.close}</button>`;el.appendChild(row)}
+const left=Math.max(0,Math.ceil((t.end-now)/1000));const txt=t.done?'Færdig':Math.floor(left/60)+':'+String(left%60).padStart(2,'0');const b=row.querySelector('b');if(b.textContent!==txt)b.textContent=txt;if(t.done&&!row.classList.contains('done'))row.classList.add('done')}}
 function closeR(){sheetMode='';document.getElementById('sheet').classList.remove('on');document.getElementById('scrim').classList.remove('on')}
 let tt;function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),1800)}
 
@@ -578,7 +593,7 @@ else if(a==='meal'){snap('Måltider ændret');S.meals[v]=!S.meals[v];if(!Object.
 
 else if(a==='swap'){snap('Ret byttet');const d=S.plan[i],mt=b.dataset.mt,old=d.m[mt];const ex=used();let n=old;const P=critFor(d,mt);for(let k=0;k<12&&n===old;k++)n=pick(mt,P,ex);d.m[mt]=n;render()}
 else if(a==='reroll'){snap('Dag byttet');const d=S.plan[i];for(const[mt]of MT)if(S.meals[mt]){const old=d.m[mt];const ex=used();let n=old;const P=critFor(d,mt);for(let k=0;k<12&&n===old;k++)n=pick(mt,P,ex);d.m[mt]=n}render()}
-else if(a==='new'){if(sheetMode==='settings')closeR();snap('Ny plan lavet');S.plan.forEach(d=>d.m={});render()}
+else if(a==='new'){if(sheetMode==='settings')closeR();snap('Ny plan lavet');S.start=tomorrowISO();S.dayIdx=0;S.plan.forEach(d=>d.m={});render()}
 else if(a==='open')openR(b.dataset.id);
 else if(a==='close')closeR();
 else if(a==='undo')undo();
@@ -603,6 +618,7 @@ else{const d=S.plan[+el.dataset.i];if(v===(d.txt||''))return;snap('Ønske ændre
 function fromHash(){const h=location.hash.slice(1);if(TABS.includes(h)&&h!==S.tab)goTab(h)}
 addEventListener('hashchange',fromHash);
 {const h=location.hash.slice(1);if(TABS.includes(h))S.tab=h;render(true)}
+IDB.get().then(j=>{let s=null;try{s=JSON.parse(j)}catch(e){}if(s&&s.ts&&s.ts>LS_TS){const tab=S.tab;if(loadState(s)){S.tab=tab;render()}}else save()});
 try{if('serviceWorker' in navigator&&location.protocol==='https:'&&window.top===window.self)navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}
 }
 </script>
