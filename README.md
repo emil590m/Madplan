@@ -1,0 +1,2 @@
+# Madplan
+Min madplan-app
